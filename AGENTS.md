@@ -60,8 +60,8 @@ the tarball.
   - `LiveCode.Editor.editor/1` — the HEEx component. Its `attr`s are the API:
     `id` (required), `language`, `value`, `context`, `opts`, `diagnostics`,
     `name`, `form`, `rows`, `class`, `preview`
-    (`:auto | :code | :split | :preview | :off`), `transform`, `readonly`,
-    plus `:rest` as a global.
+    (`:auto | :code | :split | :preview | :off`), `transform`, `readonly`, `wrap`,
+    plus `:rest` as a global, and the `:rendered` slot.
   - `LiveCode.Language` — the behaviour. **`tokenize/2` is the only required
     callback**; `completions/2`, `diagnostics/2`, `snippets/1`, `format/2`, and
     `preview/1` are optional. The safe dispatch wrappers
@@ -71,7 +71,7 @@ the tarball.
   - The structs consumers construct: `LiveCode.Token`, `LiveCode.Completion`,
     `LiveCode.Diagnostic`, `LiveCode.Snippet`, `LiveCode.Context`,
     `LiveCode.Preview`.
-  - First-party language packs `LiveCode.Languages.{SQL,JSON,HTML,HEEx}` —
+  - First-party language packs `LiveCode.Languages.{SQL,JSON,HTML,HEEx,Markdown}` —
     HTML is the previewable one; HEEx returns `nil` from `preview/1`.
   - `LiveCode.hook_path/0` and `LiveCode.css_path/0` — asset paths consumers
     use to vendor the JS/CSS.
@@ -92,7 +92,7 @@ the tarball.
      fallback is the downcased last module segment,
   3. an optional JS `registerLanguage(name, {highlight, preview, diagnostics})`
      registration (rendering).
-  `sql`, `json`, and `html` are auto-registered on the JS side; **`heex` is
+  `sql`, `json`, `html`, and `markdown` are auto-registered on the JS side; **`heex` is
   not** — it is server-tokenized only. Adding a language must never require
   patching the hook itself.
 - **Preview is opt-in and sandboxed.** A language is previewable iff it exports
@@ -100,6 +100,15 @@ the tarball.
   sandboxed `<iframe>` (no script execution, isolated styles). Do not relax the
   sandbox — the previewed text is user input. `transform` names a
   client-registered transform applied to the source before rendering.
+- **`:rendered` is a preview the page draws, outside the iframe.** With it the
+  root is patched by LiveView and only `.lc-shell` is `phx-update="ignore"`; the
+  hook puts the reader's view back in `updated()`. Pass the slot on as
+  `rendered`: under another name LiveView never draws it again.
+- **Markdown is tokenized twice**, in Elixir and in `markdownLine`. Change both
+  and `test/fixtures/markdown.json`, which both suites read. Its patterns must
+  stay linear: the text is untrusted, and both suites time hostile input.
+- **Line-by-line languages draw into a shadow root**, because `:has()` and `~`
+  rules of the host page otherwise restyle every line at each key press.
 - **`readonly` is a separate render path.** `editor(%{readonly: true})` emits a
   static, server-highlighted block with **no textarea, hook, completions, or
   diagnostics**. Changes to the editable path do not automatically apply to it,
@@ -114,9 +123,6 @@ the tarball.
   - Do not hardcode SQL (or any single language's) assumptions into the editor
     shell; language meaning stays behind `LiveCode.Language`.
   - Keep `livecode.js` a thin browser bridge for textarea-only primitives.
-- **Known doc drift:** `README.md` still lists only SQL / JSON / HTML under
-  "First-party languages" and does not document `LiveCode.Languages.HEEx` or
-  the `readonly` attr. Trust the code; fix the README when you touch it.
 
 ## Workflow
 
