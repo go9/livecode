@@ -24,3 +24,6 @@ livecode-*.tar
 
 # serena session state
 .serena/
+
+# Legacy pre-Flicker agent artifacts
+.go9/

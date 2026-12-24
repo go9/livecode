@@ -131,7 +131,7 @@ the tarball.
 - `flicker ticket start <id>` before writing code; `flicker ticket complete`
   when merged. Pick up only `selected_for_dev` work unless told otherwise.
 - Plans/decisions/status → ticket documents, not new markdown files in this
-  repo. (`.go9/` holds legacy pre-Flicker artifacts; don't add to it.)
+  repo. (`.go9/` held legacy pre-Flicker artifacts; it is git-ignored now.)
 - Work in a dedicated git worktree + branch (`git worktree add
   ../livecode-<task> -b <branch>`); never switch branches in a shared checkout.
 - Never push without explicit approval, and **never run `mix hex.publish`**

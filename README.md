@@ -2,6 +2,10 @@
 
 LiveCode is a LiveView-native syntax highlighting, autocomplete, snippets, and diagnostics layer for textareas.
 
+**[Try the live demo →](https://lantern-demo.flickercloud.com/livecode)**
+
+[![LiveCode highlighting HTML in a plain textarea, with language and mode switches](https://raw.githubusercontent.com/go9/livecode/main/docs/images/editor.png)](https://lantern-demo.flickercloud.com/livecode)
+
 It is intentionally **not** a full code editor. The browser's native `<textarea>` remains the editing surface, while LiveCode layers language-aware UI around it:
 
 - syntax highlighting mirror
