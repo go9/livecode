@@ -457,6 +457,14 @@ export const LiveCode = {
       return true
     }
 
+    // As the browser does it for Enter in an input: with the form's button, and not at all when that is disabled.
+    this.submit = () => {
+      const { form, value } = this.textarea
+      if (!form) return this.pushEventTo(this.el, "livecode:submit", { value })
+      const button = [...form.elements].find((field) => field.type === "submit")
+      if (!button?.matches(":disabled")) form.requestSubmit(button)
+    }
+
     // ── Preview + view modes ────────────────────────────────────────────
     this.ensureFrame = () => {
       if (this._frame || !this.previewPane) return this._frame
@@ -537,7 +545,8 @@ export const LiveCode = {
         }
 
         if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-          this.pushEventTo(this.el, "livecode:submit", { value: this.textarea.value })
+          event.preventDefault()
+          if (!event.repeat) this.submit()
           return
         }
 

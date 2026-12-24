@@ -54,6 +54,9 @@ import LiveCode.Editor
 `value` is the text the editor starts with. From then on the text belongs to the
 browser, so there is no need to pass back what `phx-change` sends you.
 
+Cmd/Ctrl+Enter submits the form the editor is in, as its submit button does. An
+editor outside a form pushes `livecode:submit` with the text as `value`.
+
 `readonly` renders the highlighted text without a textarea. `wrap` breaks long
 lines instead of scrolling sideways, without line numbers.
 
