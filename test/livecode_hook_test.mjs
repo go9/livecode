@@ -4,7 +4,7 @@ import test from "node:test"
 
 const source = await readFile(new URL("../priv/static/livecode/livecode.js", import.meta.url), "utf8")
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(`${source}\nexport { renderLineNumbers, markdownLine, markdownEnter, changedLines, drawLine }`).toString("base64")}`
-const { renderLineNumbers, markdownLine, markdownEnter, changedLines, drawLine } = await import(moduleUrl)
+const { renderLineNumbers, markdownLine, markdownEnter, changedLines, drawLine, LiveCode } = await import(moduleUrl)
 
 test("line numbers follow the textarea's logical lines", () => {
   const gutter = { childElementCount: 0, innerHTML: "" }
@@ -110,4 +110,47 @@ test("text that invites a regex to try everything is done quickly", () => {
       assert.ok(time < 1000, `${part}: ${Math.round(time)} ms`)
     }
   }
+})
+
+// Cmd/Ctrl+Enter in a mounted editor: what it submits or pushes, and whether the key counts as handled.
+const pressSubmit = ({ form = null, ...key } = {}) => {
+  const listeners = {}
+  const textarea = { value: "select 1", form, addEventListener: (type, listener) => (listeners[type] = listener) }
+  const pushed = []
+  const el = { dataset: {}, querySelector: (selector) => (selector === "[data-livecode-textarea]" ? textarea : null) }
+  LiveCode.mounted.call({ ...LiveCode, el, pushEventTo: (_el, ...event) => pushed.push(event) })
+  const event = { key: "Enter", metaKey: true, preventDefault: () => (event.defaultPrevented = true), ...key }
+  listeners.keydown(event)
+  return { pushed, handled: event.defaultPrevented }
+}
+const formWith = (...elements) => {
+  const form = { elements, submitted: [], requestSubmit: (button) => form.submitted.push(button) }
+  return form
+}
+const button = (disabled) => ({ type: "submit", matches: () => disabled })
+
+test("the submit key sends the form of the field once, and no event", () => {
+  const save = button(false)
+  const form = formWith({ type: "textarea" }, { type: "button" }, save)
+  assert.deepEqual(pressSubmit({ form }), { pushed: [], handled: true })
+  assert.deepEqual(form.submitted, [save])
+  pressSubmit({ form, metaKey: false, ctrlKey: true })
+  assert.equal(form.submitted.length, 2)
+
+  assert.deepEqual(pressSubmit({ form, repeat: true }), { pushed: [], handled: true }) // a held key
+  pressSubmit({ form, defaultPrevented: true }) // the app has sent it
+  assert.equal(form.submitted.length, 2)
+
+  const none = formWith()
+  pressSubmit({ form: none })
+  assert.equal(none.submitted.length, 1)
+
+  const off = formWith(button(true))
+  assert.deepEqual(pressSubmit({ form: off }), { pushed: [], handled: true })
+  assert.deepEqual(off.submitted, [])
+})
+
+test("the submit key outside a form pushes livecode:submit", () => {
+  assert.deepEqual(pressSubmit(), { pushed: [["livecode:submit", { value: "select 1" }]], handled: true })
+  assert.deepEqual(pressSubmit({ repeat: true }).pushed, [])
 })
