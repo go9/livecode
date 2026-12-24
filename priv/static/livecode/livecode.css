@@ -85,6 +85,7 @@
   z-index: 1;
   overflow: hidden;
   pointer-events: none;
+  contain: strict; /* laid out apart from the page: a key press in a long text is cheaper */
 }
 
 .lc-highlight code {
@@ -109,17 +110,41 @@
   color: transparent;
 }
 
-.lc-token-keyword { color: var(--lc-keyword); }
+/* While one types in a language that is drawn line by line, the tokens are parts of `.lc-lines`. */
+.lc-token-keyword, .lc-lines::part(keyword) { color: var(--lc-keyword); }
 .lc-token-string { color: var(--lc-string); }
 .lc-token-number { color: var(--lc-number); }
-.lc-token-comment { color: var(--lc-comment); }
+.lc-token-comment, .lc-lines::part(comment) { color: var(--lc-comment); }
 .lc-token-identifier { color: var(--lc-identifier); }
-.lc-token-operator,
+.lc-token-operator, .lc-lines::part(operator),
 .lc-token-bracket { color: var(--lc-operator); }
 .lc-token-boolean,
 .lc-token-null { color: #c4b5fd; }
 .lc-token-tag { color: var(--lc-keyword); }
-.lc-token-attribute { color: var(--lc-number); }
+.lc-token-attribute, .lc-lines::part(attribute) { color: var(--lc-number); }
+/* Markdown. No size or width of a letter changes: the colours lie exactly under the text. */
+.lc-token-heading, .lc-lines::part(heading) { color: var(--lc-keyword); font-weight: 700; }
+.lc-token-strong, .lc-lines::part(strong) { font-weight: 700; }
+.lc-token-emphasis, .lc-lines::part(emphasis) { font-style: italic; }
+.lc-token-code, .lc-lines::part(code) { color: var(--lc-string); }
+.lc-token-link, .lc-lines::part(link) { color: var(--lc-keyword); text-decoration: underline; }
+.lc-token-quote, .lc-lines::part(quote) { color: var(--lc-muted); }
+
+.lc-lines, .lc-lines::part(line) { display: block; }
+
+/* Long lines wrap (`wrap`). Both layers keep the same room for a scrollbar, so they break at the same words. */
+.lc-wrap .lc-shell { padding-left: 0; }
+.lc-wrap :is(.lc-highlight, .lc-textarea) {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  scrollbar-gutter: stable;
+}
+.lc-wrap .lc-textarea { overflow-x: hidden; resize: vertical; }
+
+/* Below 16px a phone zooms the page when the field is focused. */
+@media (pointer: coarse) {
+  .lc-highlight, .lc-textarea, .lc-gutter { font-size: max(16px, var(--lc-font-size)); }
+}
 
 .lc-completions[hidden] {
   display: none !important;
@@ -280,7 +305,29 @@
 .lc-view-preview .lc-shell {
   display: none;
 }
-/* Split view keeps both panes (default flex layout). */
+/* Split view keeps both panes (default flex layout), one above the other on a phone. */
+@media (max-width: 640px) {
+  .lc-body { flex-direction: column; }
+  .lc-body > * { flex: none; }
+}
+
+/* A preview the page draws (`:rendered`): it has the page's own styles. Beside the text it is as high as the
+   text and scrolls; alone or below it, it is as long as it is. */
+.lc-rendered {
+  display: block;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: var(--lc-pad-y) var(--lc-pad-x);
+  background: var(--lc-bg);
+  font-family: system-ui, sans-serif;
+}
+.lc-rendered:focus-visible { outline: 2px solid var(--lc-focus); outline-offset: 1px; }
+@media (min-width: 641px) {
+  .lc-view-split .lc-rendered { contain: size; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lc-shell { transition: none; }
+}
 
 /* ── Read-only / static highlighted block ── */
 .lc-readonly { position: relative; }
@@ -291,6 +338,7 @@
   overflow-x: auto;
   pointer-events: auto;
   min-height: 0;
+  contain: none;
 }
 /* HEEx token kinds (in addition to the shared tag/attribute/string/comment). */
 .lc-token-interpolation { color: var(--lc-identifier); }

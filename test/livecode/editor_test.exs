@@ -1,6 +1,7 @@
 defmodule LiveCode.EditorTest do
   use ExUnit.Case, async: true
 
+  import Phoenix.Component
   import Phoenix.LiveViewTest
   import LiveCode.Editor
 
@@ -137,5 +138,99 @@ defmodule LiveCode.EditorTest do
       )
 
     assert html =~ ~s(data-livecode-transform="ebay")
+  end
+
+  describe "a preview the page draws" do
+    defp markdown(assigns) do
+      ~H"""
+      <.editor id="md" language={LiveCode.Languages.Markdown} value={@value} {@rest}>
+        <:rendered><h1>{@shown}</h1></:rendered>
+      </.editor>
+      """
+    end
+
+    # What a change sends: the parts that are not nil.
+    defp dynamic(%Phoenix.LiveView.Rendered{dynamic: dynamic}),
+      do: Enum.map(dynamic.(true), &dynamic/1)
+
+    defp dynamic(%Phoenix.LiveView.Comprehension{entries: entries}),
+      do: for({_key, _vars, render} <- entries, do: Enum.map(render.(%{}, true), &dynamic/1))
+
+    defp dynamic(other), do: other
+
+    test "is part of the page: the switch, no iframe, and only the text is the browser's" do
+      html = render_component(&markdown/1, value: "# a", shown: "<b>", rest: %{preview: :split})
+
+      assert html =~ "lc-view-split"
+      assert html =~ ~s(data-livecode-view-btn="preview")
+      assert html =~ "<h1>&lt;b&gt;</h1>"
+      refute html =~ "data-livecode-preview-pane"
+      refute html =~ ~s(data-livecode-preview=)
+      assert html =~ ~r/id="md-code"[^>]* phx-update="ignore"/
+      assert length(String.split(html, ~s(phx-update="ignore"))) == 2
+    end
+
+    defp page(assigns) do
+      ~H"""
+      <.editor id="md" language={LiveCode.Languages.Markdown} value={@value} preview={:split}>
+        <:rendered>{@shown}</:rendered>
+      </.editor>
+      """
+    end
+
+    test "follows the page, without the text being sent again" do
+      sent = fn changed ->
+        inspect(dynamic(page(%{value: "# start", shown: "new", __changed__: changed})))
+      end
+
+      assert sent.(nil) =~ "# start"
+      assert sent.(%{shown: true}) =~ "new"
+      refute sent.(%{shown: true}) =~ "# start"
+    end
+
+    test "is there for reading too" do
+      html = render_component(&markdown/1, value: "# a", shown: "a", rest: %{readonly: true})
+
+      assert html =~ "<h1>a</h1>"
+      refute html =~ "<textarea"
+      refute html =~ ~s(phx-update="ignore")
+    end
+
+    test "without it Markdown is text only" do
+      html = render_component(&editor/1, id: "md", language: LiveCode.Languages.Markdown)
+      refute html =~ "lc-toolbar"
+      assert html =~ ~s(phx-update="ignore")
+    end
+  end
+
+  test "only the rows that are seen first are coloured by the server; the text is whole" do
+    value = String.duplicate("# a\n", 5)
+
+    html =
+      render_component(&editor/1,
+        id: "l",
+        language: LiveCode.Languages.Markdown,
+        value: value,
+        rows: 2
+      )
+
+    assert length(String.split(html, "lc-token-heading")) == 4
+    [_, drawn] = Regex.run(~r/<code[^>]*>(.*?)<\/code>/s, html)
+    assert String.replace(drawn, ~r/<[^>]+>/, "") == value
+  end
+
+  test "wrap leaves the line numbers out" do
+    html = render_component(&editor/1, id: "w", value: "a", wrap: true)
+    assert html =~ "lc-wrap"
+    refute html =~ "lc-gutter"
+  end
+
+  test "the caller's debounce counts, and a first empty line stays" do
+    html = render_component(&editor/1, id: "d", value: "\na", rest: %{"phx-debounce": "300"})
+    assert html =~ ~s(phx-debounce="300")
+    refute html =~ ~s(phx-debounce="blur")
+    assert html =~ ">\n\na</textarea>"
+
+    assert render_component(&editor/1, id: "d", value: "") =~ ~s(phx-debounce="blur")
   end
 end

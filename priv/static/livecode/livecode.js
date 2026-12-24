@@ -11,6 +11,16 @@
 //     diagnostics(text) { return [{ severity, message }] },  // optional
 //   })
 //
+// A language that can colour one line at a time gives `line` instead of
+// `highlight`, and a key press then redraws only the lines it changed:
+//
+//   line(text, state) { return { tokens: [["heading", text]], state } }
+//
+// `state` is what the line before returned (undefined for the first line), such
+// as "inside a fence". Tokens are drawn as text, so there is nothing to escape.
+// `enter(before, state)` may answer Enter: what the next line starts with, "" to
+// empty this one, or null for a plain Enter.
+//
 // Consumers can also register a named PREVIEW TRANSFORM applied to the source
 // before the language renders it (resolve placeholders, sanitize, etc.):
 //
@@ -104,6 +114,105 @@ function highlightHtml(text) {
   return html
 }
 
+// The same rules as `LiveCode.Languages.Markdown`; test/fixtures/markdown.json holds both to the same tokens.
+// Every part stops at the character that could start it again, so the time grows with the length of the
+// line and not with its square. Longer lines (a pasted image, minified code) stay plain all the same.
+const MARKDOWN_MAX_LINE = 5000
+const MARKDOWN_INLINE = /\\[\\`*_\[\]<>|]|`{1,3}[^`]+`{1,3}|!?\[[^\[\]]*\]\([^()]*\)|https?:\/\/[^\s<>()|]+|\*{1,3}(?=[^\s*])[^*]+\*{1,3}|_{1,3}(?=[^\s_])[^_]+_{1,3}(?![A-Za-z0-9_])|[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)*_*|\|/g
+
+function markdownInline(text, table) {
+  const tokens = []
+  let last = 0
+  for (const { 0: part, index } of text.matchAll(MARKDOWN_INLINE)) {
+    let kind = null
+    if (part[0] === "`") kind = "code"
+    else if (/^(!?\[|https?:\/\/)/.test(part)) kind = "link"
+    else if (/^(\*\*|__)/.test(part)) kind = "strong"
+    else if (/^[*_]/.test(part)) kind = "emphasis"
+    else if (part === "|" && table) kind = "operator"
+    if (!kind) continue
+    tokens.push(["text", text.slice(last, index)], [kind, part])
+    last = index + part.length
+  }
+  tokens.push(["text", text.slice(last)])
+  return tokens
+}
+
+function markdownLine(text, state = "start") {
+  if (state === "start") {
+    if (/^---\s*$/.test(text)) return { tokens: [["comment", text]], state: "front" }
+    state = null
+  }
+  if (state === "front") {
+    if (/^---\s*$/.test(text)) return { tokens: [["comment", text]], state: null }
+    const field = text.match(/^([A-Za-z0-9_-]+)(:)(.*)$/s)
+    return { tokens: field ? [["attribute", field[1]], ["operator", field[2]], ["text", field[3]]] : [["text", text]], state }
+  }
+  if (state) {
+    const marks = text.match(/^\s*(`{3,}|~{3,})\s*$/)
+    return { tokens: [["code", text]], state: marks?.[1].startsWith(state) ? null : state }
+  }
+  if (text.length > MARKDOWN_MAX_LINE) return { tokens: [["text", text]], state }
+  const fence = text.match(/^\s*(`{3,}(?=[^`]*$)|~{3,})/)
+  if (fence) return { tokens: [["code", text]], state: fence[1] }
+  if (/^ {0,3}#{1,6}(?:\s|$)/.test(text)) return { tokens: [["heading", text]], state }
+  if (/^ {0,3}([-*_])(?:\s*\1){2,}\s*$/.test(text)) return { tokens: [["operator", text]], state }
+  if (/^ {0,3}>/.test(text)) return { tokens: [["quote", text]], state }
+  const item = text.match(/^(\s*)([-*+]|\d{1,9}[.)])(?=\s)(.*)$/s)
+  if (item) return { tokens: [["text", item[1]], ["keyword", item[2]], ...markdownInline(item[3], false)], state }
+  return { tokens: markdownInline(text, /^\s*\|/.test(text)), state }
+}
+
+// Enter goes on with a list or a quote, and ends it on an item that is still empty.
+function markdownEnter(before, state) {
+  if (state && state !== "front") return null
+  const [start, quote, marker = "", task = ""] =
+    before.match(/^(\s*(?:>\s?)*)((?:[-*+]|\d{1,9}[.)])\s+)?(\[[ xX]\]\s+)?/)
+  if (!marker && !quote.includes(">")) return null
+  if (start === before) return ""
+  const next = marker.replace(/\d+/, (number) => Number(number) + 1)
+  return quote + next + (marker && task.replace(/[xX]/, " "))
+}
+
+// Which lines to draw again. `old` holds the lines on the page, each with the state before and after it.
+// Lines after the change stay, unless a fence that opened or closed above gives them another state.
+function changedLines(old, text, line) {
+  const next = text.split("\n")
+  const both = Math.min(old.length, next.length)
+  let from = 0
+  while (from < both && old[from].text === next[from]) from++
+  let same = 0
+  while (same < both - from && old[old.length - 1 - same].text === next[next.length - 1 - same]) same++
+
+  const lines = []
+  let state = from ? old[from - 1].after : undefined
+  let at = from
+  while (at < next.length - same || (at < next.length && old[at - next.length + old.length].before !== state)) {
+    const { tokens, state: after } = line(next[at], state)
+    lines.push({ text: next[at], before: state, after, tokens })
+    state = after
+    at++
+  }
+  return { from, remove: old.length - (next.length - at) - from, lines }
+}
+
+function drawLine({ text, tokens }) {
+  const el = document.createElement("span")
+  el.part = "line"
+  for (const [kind, part] of tokens) {
+    if (kind === "text") {
+      el.append(part)
+      continue
+    }
+    const token = document.createElement("span")
+    token.part = kind
+    token.textContent = part
+    el.append(token)
+  }
+  el.append("\n") // an empty line keeps its height
+  return el
+}
+
 function jsonDiagnostics(text) {
   const value = text.trim()
   if (!value) return []
@@ -124,6 +233,7 @@ function renderLineNumbers(gutter, text) {
 // Built-in languages. HTML is previewable (renders into a sandboxed iframe).
 registerLanguage("sql", { highlight: highlightSql })
 registerLanguage("json", { highlight: highlightJson, diagnostics: jsonDiagnostics })
+registerLanguage("markdown", { line: markdownLine, enter: markdownEnter })
 registerLanguage("html", { highlight: highlightHtml, preview: (text) => ({ srcdoc: text }) })
 
 const PREVIEW_DEBOUNCE_MS = 120
@@ -148,9 +258,33 @@ export const LiveCode = {
     this.sourceText = () =>
       this.textarea ? this.textarea.value : (this.el.dataset.livecodeValue || "")
 
+    this.renderLines = (value) => {
+      const { from, remove, lines } = changedLines(this.lines || [], value, this.lang.line)
+      if (!this.lines) {
+        // In a shadow root, because rules of the page such as `:has()` and `~` make the browser look at
+        // every line again when one is added: 100 ms for a key press in a long text.
+        const host = document.createElement("span")
+        host.className = "lc-lines"
+        this.highlightCode.replaceChildren(host) // instead of the server's drawing
+        this.page = host.attachShadow({ mode: "open" })
+        this.lines = []
+      }
+      const drawn = lines.map((line) => ({ ...line, tokens: null, el: drawLine(line) }))
+      const before = this.lines[from + remove]?.el || null
+      for (const line of this.lines.slice(from, from + remove)) line.el.remove()
+      for (const line of drawn) this.page.insertBefore(line.el, before)
+      this.lines = [...this.lines.slice(0, from), ...drawn, ...this.lines.slice(from + remove)]
+    }
+
     this.renderHighlight = () => {
       if (!this.highlightCode) return
       const value = this.sourceText()
+      if (this.lang.line) {
+        this.renderLines(value)
+        renderLineNumbers(this.gutter, value)
+        this.renderDiagnostics()
+        return
+      }
       const highlighter = this.lang.highlight || ((text) => escape(text))
       let html = highlighter(value)
       // A textarea reserves a blank line for a trailing newline; a <pre>
@@ -183,7 +317,8 @@ export const LiveCode = {
 
     this.currentPrefix = () => {
       const cursor = this.textarea.selectionStart || 0
-      const before = this.textarea.value.slice(0, cursor)
+      // Not the whole text: on a long run of letters this pattern takes the square of its length.
+      const before = this.textarea.value.slice(Math.max(0, cursor - 200), cursor)
       const match = before.match(/[A-Za-z0-9_$\."-]+$/)
       return match ? match[0].replace(/^"/, "").toLowerCase() : ""
     }
@@ -211,7 +346,8 @@ export const LiveCode = {
         "boxSizing", "width", "height", "overflowX", "overflowY", "borderTopWidth",
         "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "paddingTop", "paddingRight",
         "paddingBottom", "paddingLeft", "fontFamily", "fontSize", "fontWeight", "fontStyle",
-        "letterSpacing", "textTransform", "wordSpacing", "lineHeight", "tabSize", "whiteSpace"
+        "letterSpacing", "textTransform", "wordSpacing", "lineHeight", "tabSize", "whiteSpace",
+        "overflowWrap"
       ]
       copy.forEach((name) => { mirror.style[name] = style[name] })
       mirror.style.position = "fixed"
@@ -286,7 +422,7 @@ export const LiveCode = {
     this.replacePrefix = (text) => {
       const cursor = this.textarea.selectionStart || 0
       const value = this.textarea.value
-      const before = value.slice(0, cursor)
+      const before = value.slice(Math.max(0, cursor - 200), cursor)
       const match = before.match(/[A-Za-z0-9_$\."-]+$/)
       const start = match ? cursor - match[0].length : cursor
       const end = this.textarea.selectionEnd || cursor
@@ -296,6 +432,22 @@ export const LiveCode = {
       this.textarea.dispatchEvent(new Event("input", { bubbles: true }))
       this.textarea.focus()
       this.hideCompletions()
+    }
+
+    // Enter, as the language answers it. `execCommand` because it is the one way to write into a textarea
+    // that the browser can undo.
+    this.goOn = (event) => {
+      const { selectionStart: cursor, selectionEnd, value } = this.textarea
+      // 229: the Enter that ends an IME composition, which Safari sends after it.
+      if (!this.lang.enter || cursor !== selectionEnd || event.isComposing || event.keyCode === 229) return
+      if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return
+      const start = value.slice(0, cursor).lastIndexOf("\n") + 1
+      const row = value.slice(0, start).split("\n").length - 1
+      const next = this.lang.enter(value.slice(start, cursor), this.lines?.[row]?.before)
+      if (next == null) return
+      if (next === "") this.textarea.setSelectionRange(start, cursor)
+      const done = next === "" ? document.execCommand("delete") : document.execCommand("insertText", false, `\n${next}`)
+      if (done) event.preventDefault()
     }
 
     this.acceptActiveCompletion = () => {
@@ -342,7 +494,7 @@ export const LiveCode = {
       this.previewTimer = setTimeout(() => this.renderPreview(), PREVIEW_DEBOUNCE_MS)
     }
 
-    this.setView = (view) => {
+    this.showView = (view) => {
       this.view = view
       this.el.classList.remove("lc-view-code", "lc-view-split", "lc-view-preview")
       this.el.classList.add(`lc-view-${view}`)
@@ -352,6 +504,10 @@ export const LiveCode = {
         btn.classList.toggle("lc-tab-active", active)
         btn.setAttribute("aria-pressed", String(active))
       })
+    }
+
+    this.setView = (view) => {
+      this.showView(view)
       if (view !== "code") this.renderPreview()
     }
 
@@ -373,6 +529,7 @@ export const LiveCode = {
       })
 
       this.textarea.addEventListener("keydown", (event) => {
+        if (event.defaultPrevented) return // the app has a shortcut of its own for it
         if ((event.metaKey || event.ctrlKey) && event.key === " ") {
           event.preventDefault()
           this.showCompletions(true)
@@ -403,6 +560,7 @@ export const LiveCode = {
           }
         }
 
+        if (event.key === "Enter") this.goOn(event)
         if (event.key === "Escape") this.hideCompletions()
       })
     }
@@ -421,7 +579,7 @@ export const LiveCode = {
     this.renderHighlight()
     this.syncScroll()
     this.hideCompletions()
-    if (this.previewMode) this.setView(this.view || "code")
+    if (this.view) this.setView(this.view)
   },
 
   resolveRefs() {
@@ -442,7 +600,10 @@ export const LiveCode = {
   },
 
   updated() {
+    const view = this.view
     this.resolveRefs()
+    // The server knows only the view it began with: a patch of the page keeps the reader's.
+    if (view) this.showView?.(view)
     this.renderHighlight?.()
     this.syncScroll?.()
     this.schedulePreview?.()

@@ -51,6 +51,45 @@ import LiveCode.Editor
 />
 ```
 
+`value` is the text the editor starts with. From then on the text belongs to the
+browser, so there is no need to pass back what `phx-change` sends you.
+
+`readonly` renders the highlighted text without a textarea. `wrap` breaks long
+lines instead of scrolling sideways, without line numbers.
+
+## Markdown
+
+```elixir
+<.editor
+  id="post-body"
+  name="body"
+  language={LiveCode.Languages.Markdown}
+  value={@post.body}
+  wrap
+  preview={:split}
+  phx-debounce="300"
+>
+  <:rendered>{MyApp.Markdown.to_safe_html(@body)}</:rendered>
+</.editor>
+```
+
+The text stays raw Markdown and is coloured as you type: headings, bold and
+italic, code and fences, links, lists, quotes, table bars, and `---` frontmatter
+at the top. Enter goes on with a list or a quote; on an empty item it ends it.
+Only the lines a key press changes are drawn again, so long texts stay quick.
+
+### A preview your page draws
+
+LiveCode has no Markdown renderer. The `:rendered` slot is the preview: your page
+fills it, with the renderer and the styles it uses everywhere else, and it is
+patched like the rest of the page. It works for every language, and turns on the
+`Code` / `Split` / `Preview` switch.
+
+> **The slot is not sandboxed.** It is part of your page, so escaping and
+> sanitizing what people wrote is your job. Have your renderer escape raw HTML,
+> or clean its output, before you mark it as safe. The iframe of the HTML preview
+> below is not affected.
+
 ## Custom languages
 
 Implement `LiveCode.Language`:
@@ -131,7 +170,21 @@ registerLanguage("mylang", {
 })
 ```
 
-Built-in `sql`, `json`, and `html` renderers are registered automatically
+If each line can be coloured by itself, give `line` instead of `highlight`:
+
+```javascript
+registerLanguage("mylang", {
+  // `state` is what the line before returned; undefined for the first one.
+  line(text, state) { return { tokens: [["keyword", text]], state } },
+  // Optional: what the next line starts with, "" to empty this one, null for a plain Enter.
+  enter(before, state) { return null }
+})
+```
+
+Tokens are drawn as text, so there is nothing to escape. They live in a shadow
+root; style your own kinds with `.lc-lines::part(mykind)`.
+
+Built-in `sql`, `json`, `html`, and `markdown` renderers are registered automatically
 (`html` is previewable).
 
 ## First-party languages
@@ -139,6 +192,8 @@ Built-in `sql`, `json`, and `html` renderers are registered automatically
 - `LiveCode.Languages.SQL`
 - `LiveCode.Languages.JSON`
 - `LiveCode.Languages.HTML` (previewable)
+- `LiveCode.Languages.HEEx` (highlighted by the server only, for `readonly`)
+- `LiveCode.Languages.Markdown` (preview with the `:rendered` slot)
 
 ## Status
 
